@@ -23,7 +23,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # Bump on every deploy (commit + push to main). Shown in the header; releases are tagged v<version>.
-$AppVersion = '2.2'
+$AppVersion = '2.3'
 $AppDir     = $PSScriptRoot
 $SelfPath   = $PSCommandPath
 $RepoUrl    = 'https://github.com/MagnusHenningsen/win-maintenance.git'
