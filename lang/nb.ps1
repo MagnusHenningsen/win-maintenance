@@ -389,4 +389,9 @@ Add-Strings @{
     'Restore points before updates turned on' = 'Gjenopprettingspunkt før oppdateringer slått på'
     'Restore points before updates turned off' = 'Gjenopprettingspunkt før oppdateringer slått av'
     "This updates your apps, Windows (including drivers), Microsoft Store apps, Office and virus protection.`n`nSome apps may close while they update, so save your work first. This can take a while, but you can keep using your PC." = "Dette oppdaterer appene dine, Windows (med drivere), Microsoft Store-apper, Office og virusbeskyttelse.`n`nNoen apper kan lukkes mens de oppdateres, så lagre arbeidet ditt først. Det kan ta en stund, men du kan bruke PC-en imens."
+
+    # --- Lid and sign-in: settings Windows refuses ---
+    "Windows didn't allow this change. It needs administrator rights, or it's managed by your organization. ({0})" = 'Windows tillot ikke denne endringen. Den krever administratorrettigheter, eller den styres av organisasjonen din. ({0})'
+    'Saved, but one part needs administrator rights' = 'Lagret, men én del krever administratorrettigheter'
+    "Your changes are saved for your account. On some PCs Windows also uses a system-wide setting for the password after sleep, and changing that needs administrator rights.`n`nRun as administrator and save again to change it too." = "Endringene dine er lagret for kontoen din. På noen PC-er bruker Windows også en innstilling for hele PC-en for passord etter dvale, og den krever administratorrettigheter.`n`nKjør som administrator og lagre på nytt for å endre den også."
 }

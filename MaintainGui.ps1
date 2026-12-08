@@ -393,15 +393,14 @@ function Get-PowerVal {
 
 function Set-PowerVal {
     param([string]$Sub, [string]$Setting, [int]$Value, [switch]$AC, [switch]$DC)
-    if ($AC) {
-        & powercfg /setacvalueindex SCHEME_CURRENT $Sub $Setting $Value
-        if ($LASTEXITCODE -ne 0) { throw ((T 'Could not change the setting (powercfg error {0}).') -f $LASTEXITCODE) }
+    foreach ($mode in @(if ($AC) { '/setacvalueindex' }; if ($DC) { '/setdcvalueindex' })) {
+        $out = Get-NativeText powercfg @($mode, 'SCHEME_CURRENT', $Sub, $Setting, "$Value")
+        if ($LASTEXITCODE -ne 0) {
+            # e.g. "You do not have the permissions required": needs admin, or managed by the organization
+            throw ((T "Windows didn't allow this change. It needs administrator rights, or it's managed by your organization. ({0})") -f $out)
+        }
     }
-    if ($DC) {
-        & powercfg /setdcvalueindex SCHEME_CURRENT $Sub $Setting $Value
-        if ($LASTEXITCODE -ne 0) { throw ((T 'Could not change the setting (powercfg error {0}).') -f $LASTEXITCODE) }
-    }
-    & powercfg /setactive SCHEME_CURRENT
+    $null = Get-NativeText powercfg @('/setactive', 'SCHEME_CURRENT')
 }
 
 function Test-HibernateEnabled {
@@ -506,7 +505,8 @@ function Get-WingetUpgrades {
 
 $WingetCommon = @('--silent', '--accept-package-agreements', '--accept-source-agreements')
 
-# Upgrades packages one by one (Step per package Id). Returns the packages that still need an update.
+# Upgrades packages one by one (Step per package Id). Returns the packages that still need an update;
+# call it as @(Invoke-WingetUpgradeSet ...) to always get an array.
 function Invoke-WingetUpgradeSet {
     param([object[]]$Packages, [switch]$IncludeUnknown)
     Assert-Winget
@@ -527,7 +527,7 @@ function Invoke-WingetUpgradeSet {
         if ($still -contains $p.Id) { $failed += $p; Step $p.Id 'error' (T 'Could not be updated') }
         else { Step $p.Id 'ok' ((T 'Updated to {0}') -f $p.Available) }
     }
-    return , $failed
+    return $failed   # not ", $failed": callers wrap in @(), which would nest the list
 }
 
 # Uninstall + fresh install. Step key is "re:<Id>".
@@ -716,7 +716,7 @@ function Remove-RetiredModules {
         }
         $left = $next
     }
-    return , $left
+    return $left   # not ", $left": the caller wraps in @(), which would nest the list
 }
 }
 
@@ -1914,7 +1914,13 @@ public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int va
 }
 
 function Show-Error($err) {
-    $msg = if ($err -is [System.Management.Automation.ErrorRecord]) { $err.Exception.Message } else { "$err" }
+    # Plain message for the dialog (an Exception's ToString() would include the whole stack trace)
+    $msg = if ($err -is [System.Management.Automation.ErrorRecord]) { $err.Exception.Message }
+           elseif ($err -is [Exception]) {
+               $ex = $err
+               while ($ex.InnerException -and $ex.InnerException.Message) { $ex = $ex.InnerException }
+               $ex.Message
+           } else { "$err" }
     # Keep the details for troubleshooting
     try {
         $trace = if ($err -is [System.Management.Automation.ErrorRecord]) { $err.ScriptStackTrace }
@@ -2878,14 +2884,33 @@ function Save-Power {
                 -Message (T "Hibernate is turned off on this PC, so choosing 'Hibernate' might not do anything. Save anyway?") -Buttons 'Save anyway', 'Cancel'
             if ($d.Button -ne 'Save anyway') { return }
         }
-        Set-PowerVal -Sub 'SUB_BUTTONS' -Setting 'LIDACTION' -Value $ac -AC
-        Set-PowerVal -Sub 'SUB_BUTTONS' -Setting 'LIDACTION' -Value $dc -DC
+        # Only write what changed
+        try {
+            if ($ac -ne $script:Lid.AC) { Set-PowerVal -Sub 'SUB_BUTTONS' -Setting 'LIDACTION' -Value $ac -AC }
+            if ($dc -ne $script:Lid.DC) { Set-PowerVal -Sub 'SUB_BUTTONS' -Setting 'LIDACTION' -Value $dc -DC }
+            $script:Lid = Get-PowerVal -Sub 'SUB_BUTTONS' -Setting 'LIDACTION'
+        } catch { Show-Error $_; return }
     }
+
     $require = ($ui.CmbSignIn.SelectedIndex -eq 0)
-    Set-PowerVal -Sub 'SUB_NONE' -Setting 'CONSOLELOCK' -Value ([int]$require) -AC -DC
-    # Modern Standby laptops use this instead (0 = every time, -1 = never)
+    # The per-user setting (what Settings uses on Modern Standby laptops): no admin needed. 0 = every time, -1 = never
     Set-ItemProperty 'HKCU:\Control Panel\Desktop' -Name DelayLockInterval -Value ([int]$(if ($require) { 0 } else { -1 })) -Type DWord
     $ui.TxtSignInNote.Visibility = 'Collapsed'
+
+    # The system-wide power setting needs administrator rights, so only touch it when it differs
+    $lock = Get-PowerVal -Sub 'SUB_NONE' -Setting 'CONSOLELOCK'
+    if ($lock.OK -and ($lock.AC -ne [int]$require -or $lock.DC -ne [int]$require)) {
+        if (Test-IsAdmin) {
+            try { Set-PowerVal -Sub 'SUB_NONE' -Setting 'CONSOLELOCK' -Value ([int]$require) -AC -DC } catch { Show-Error $_; return }
+        } else {
+            $ui.PowerSaved.Visibility = 'Visible'
+            $d = Show-Dialog -Title (T 'Saved, but one part needs administrator rights') -Icon shield `
+                -Message (T "Your changes are saved for your account. On some PCs Windows also uses a system-wide setting for the password after sleep, and changing that needs administrator rights.`n`nRun as administrator and save again to change it too.") `
+                -Buttons 'Run as administrator', 'OK'
+            if ($d.Button -eq 'Run as administrator') { Restart-AsAdmin }
+            return
+        }
+    }
     $ui.PowerSaved.Visibility = 'Visible'
 }
 
