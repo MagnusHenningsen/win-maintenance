@@ -23,7 +23,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # Bump on every deploy (commit + push to main). Shown in the header; releases are tagged v<version>.
-$AppVersion = '2.3'
+$AppVersion = '2.4'
 $AppDir     = $PSScriptRoot
 $SelfPath   = $PSCommandPath
 $RepoUrl    = 'https://github.com/MagnusHenningsen/win-maintenance.git'
@@ -603,15 +603,20 @@ function Update-WindowsUpdate {
     $searcher = $session.CreateUpdateSearcher()
     $found    = $searcher.Search('IsInstalled=0 and IsHidden=0')
 
-    $list = @()
+    # Optional drivers are flagged CanRequestUserInput, so let drivers through (installed with ForceQuiet below).
+    # Firmware/BIOS is left to the user: an interrupted firmware update can do real damage.
+    $list = @(); $skipped = 0
     foreach ($u in $found.Updates) {
-        if ($u.InstallationBehavior.CanRequestUserInput) { Log "Skipped (needs manual install): $($u.Title)" 'detail'; continue }
+        $isDriver = [int]$u.Type -eq 2
+        if ($isDriver -and $u.DriverClass -eq 'Firmware') { $skipped++; Log ((T 'Skipped (firmware, install it from Windows Update): {0}') -f $u.Title); continue }
+        if (-not $isDriver -and $u.InstallationBehavior.CanRequestUserInput) { $skipped++; Log ((T 'Skipped (needs manual install): {0}') -f $u.Title); continue }
         if (-not $u.EulaAccepted) { $u.AcceptEula() }
         Log "Found: $($u.Title)" 'detail'
         $list += $u
     }
     $total = $list.Count
-    if ($total -eq 0) { $ctx.Text = (T 'Windows is up to date'); return }
+    $skipText = if ($skipped) { (T ', {0} skipped') -f $skipped } else { '' }
+    if ($total -eq 0) { $ctx.Text = (T 'Windows is up to date') + $skipText; return }
     Log ('{0} Windows update(s) found' -f $total)
 
     $codes = @{ 0 = 'Not started'; 1 = 'In progress'; 2 = 'Succeeded'; 3 = 'Succeeded with errors'; 4 = 'Failed'; 5 = 'Aborted' }
@@ -632,6 +637,7 @@ function Update-WindowsUpdate {
         $c = New-Object -ComObject Microsoft.Update.UpdateColl; [void]$c.Add($u)
         $inst = $session.CreateUpdateInstaller(); $inst.Updates = $c
         try {
+            if ([int]$u.Type -eq 2) { $inst.ForceQuiet = $true }   # never wait for user input
             $res = $inst.Install()
             if ($res.RebootRequired) { $reboot = $true }
             if ([int]$res.ResultCode -in 2, 3) { $ok++; Log "Installed: $($u.Title)" 'detail' }
@@ -642,6 +648,7 @@ function Update-WindowsUpdate {
     }
     $ctx.Text = (T '{0} of {1} installed') -f $ok, $total
     if ($failed.Count) { $ctx.State = 'warn'; $ctx.Text += ", $($failed.Count) failed" }
+    $ctx.Text += $skipText
     if ($reboot) { $ctx.Text += (T ', restart needed') }
     if ($ok -eq 0) { throw $ctx.Text }
 }

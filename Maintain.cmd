@@ -953,15 +953,19 @@ function Update-WindowsUpdate {
         $searcher = $session.CreateUpdateSearcher()
         $found    = $searcher.Search("IsInstalled=0 and IsHidden=0")
 
-        $list = @()
+        # Optional drivers are flagged CanRequestUserInput, so let drivers through (installed with ForceQuiet below).
+        # Firmware/BIOS is left to the user: an interrupted firmware update can do real damage.
+        $list = @(); $skipped = 0
         foreach ($u in $found.Updates) {
-            if ($u.InstallationBehavior.CanRequestUserInput) { Log "  skip (interactive): $($u.Title)"; continue }
+            $isDriver = [int]$u.Type -eq 2
+            if ($isDriver -and $u.DriverClass -eq 'Firmware') { $skipped++; Log "  skip (firmware, install it from Windows Update): $($u.Title)"; continue }
+            if (-not $isDriver -and $u.InstallationBehavior.CanRequestUserInput) { $skipped++; Log "  skip (interactive): $($u.Title)"; continue }
             if (-not $u.EulaAccepted) { $u.AcceptEula() }
             Log "  found: $($u.Title)"
             $list += $u
         }
         $total = $list.Count
-        if ($total -eq 0) { return [pscustomobject]@{ Total = 0 } }
+        if ($total -eq 0) { return [pscustomobject]@{ Total = 0; Skipped = $skipped } }
 
         $codes = @{ 0 = 'Not started'; 1 = 'In progress'; 2 = 'Succeeded'; 3 = 'Succeeded with errors'; 4 = 'Failed'; 5 = 'Aborted' }
         $ok = 0; $failed = @(); $reboot = $false
@@ -984,6 +988,7 @@ function Update-WindowsUpdate {
             $c = New-Object -ComObject Microsoft.Update.UpdateColl; [void]$c.Add($u)
             $inst = $session.CreateUpdateInstaller(); $inst.Updates = $c
             try {
+                if ([int]$u.Type -eq 2) { $inst.ForceQuiet = $true }   # never wait for user input
                 $res = $inst.Install()
                 if ($res.RebootRequired) { $reboot = $true }
                 if ([int]$res.ResultCode -in 2, 3) { $ok++; Log "  installed: $($u.Title)" }
@@ -993,12 +998,14 @@ function Update-WindowsUpdate {
             }
         }
         SetStatus 'done' 100
-        [pscustomobject]@{ Total = $total; Ok = $ok; Failed = $failed; Reboot = $reboot }
+        [pscustomobject]@{ Total = $total; Ok = $ok; Failed = $failed; Reboot = $reboot; Skipped = $skipped }
     }
 
-    if ($r.Total -eq 0) { $ctx.Status = 'Up to date'; return }
-    $ctx.Status = "{0}/{1} installed{2}{3}" -f $r.Ok, $r.Total,
+    $skipText = if ($r.Skipped) { ", $($r.Skipped) skipped" } else { '' }
+    if ($r.Total -eq 0) { $ctx.Status = "Up to date$skipText"; return }
+    $ctx.Status = "{0}/{1} installed{2}{3}{4}" -f $r.Ok, $r.Total,
         $(if ($r.Failed.Count) { ", $($r.Failed.Count) failed" } else { '' }),
+        $skipText,
         $(if ($r.Reboot) { ', reboot required' } else { '' })
     if ($r.Ok -eq 0) { throw $ctx.Status }
 }
